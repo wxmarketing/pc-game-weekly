@@ -69,11 +69,11 @@ function genresFromRow(r: Row): string[] {
   return [];
 }
 
-/** 从 batch 首行提取最佳时间字符串 */
+/** 从 batch 首行提取最佳日期字符串（batch_id 优先，它是最准确的批次日期） */
 function extractFetchDate(batch: Row[]): string | null {
   if (!batch.length) return null;
   const r = batch[0]!;
-  const timeCols = ["fetched_at", "ingested_at", "snapshot_at", "batch_at", "created_at", "updated_at", "period_start"] as const;
+  const timeCols = ["batch_id", "fetched_at", "ingested_at", "snapshot_at", "batch_at", "created_at", "updated_at", "period_start"] as const;
   for (const c of timeCols) {
     const v = r[c];
     if (v != null && String(v).trim() !== "") return String(v).trim();
@@ -81,9 +81,40 @@ function extractFetchDate(batch: Row[]): string | null {
   return null;
 }
 
-/** 若表按批次写入，取时间列最新的一批 */
+/**
+ * 若表按批次写入，取最新一批。
+ * 优先按 batch_id 分组（batch_id 为 YYYY-MM-DD 字符串，字典序即时间序）；
+ * 无 batch_id 时回退到时间列。跳过明显残缺的批次（行数不足完整批次的一半，
+ * 常见于抓取中途失败只写入 1~3 行的情况）。
+ */
 function pickLatestBatch(rows: Row[]): Row[] {
   if (rows.length === 0) return [];
+
+  // 1) 优先：按 batch_id 分组，取最新一批
+  const withBatchId = rows.filter(
+    (r) => r.batch_id != null && String(r.batch_id).trim() !== "",
+  );
+  if (withBatchId.length > 0) {
+    const groups = new Map<string, Row[]>();
+    for (const r of withBatchId) {
+      const b = String(r.batch_id).trim();
+      const arr = groups.get(b);
+      if (arr) arr.push(r);
+      else groups.set(b, [r]);
+    }
+    // batch_id 降序（最新在前）
+    const entries = [...groups.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+    const maxSize = Math.max(...entries.map(([, g]) => g.length));
+    // 完整批次参考行数的一半作为阈值；阈值下限 2，避免小表（如免费游戏每批 3~4 行）误跳过
+    const threshold = Math.max(2, Math.floor(maxSize / 2));
+    for (const [, g] of entries) {
+      if (g.length >= threshold) return g;
+    }
+    // 兜底：所有批次都偏小时，取最新一批
+    return entries[0]![1];
+  }
+
+  // 2) 回退：无 batch_id，按时间列精确匹配最新一批
   const sample = rows[0]!;
   const timeCols = ["fetched_at", "ingested_at", "snapshot_at", "batch_at", "created_at", "updated_at", "period_start"] as const;
   const tcol = timeCols.find((c) => sample[c] != null && sample[c] !== "");
@@ -192,7 +223,7 @@ type KnownTable =
   | "taptap_test_hot";
 
 const BASE_TIME_COLS =
-  "fetched_at,updated_at,created_at,ingested_at,snapshot_at,batch_at,period_start,fetch_date,generated_at,period_label,week_label,chart_name,source";
+  "batch_id,fetched_at,updated_at,created_at,ingested_at,snapshot_at,batch_at,period_start,fetch_date,generated_at,period_label,week_label,chart_name,source";
 
 const SELECT_COLS: Record<KnownTable, string> = {
   steam_weekly_topsellers: `${BASE_TIME_COLS},rank,position,appid,app_id,steam_appid,name,title,game_name,price_text,price,final_price,current_price,price_cny,current_price_cny,discount_percent,discount,discount_pct,genres,tags,game_genres,weeks_on_chart,weeks,change,rank_delta,rank_change,last_week_rank,prev_rank,is_new,is_new_entry,new_entry,entry_type,badge,cover_image,header_image,header_image_url,headerImage,capsule_image,capsule_image_url,small_capsule,library_capsule,image_url,image,payload,extra,assets,media`,
@@ -216,11 +247,13 @@ const fetchAllRowsCached = unstable_cache(
     if (!supabase) return [];
     try {
       const cols = SELECT_COLS[table] ?? "*";
-      const first = await supabase.from(table).select(cols).limit(limit);
+      // 必须按 created_at 降序取最新的一批；否则 PostgREST 默认按主键升序返回，
+      // 表行数超过 limit 时会拿到最旧的数据，最新批次被截断在外。
+      const first = await supabase.from(table).select(cols).order("created_at", { ascending: false }).limit(limit);
       if (!first.error && first.data?.length) return first.data as unknown as Row[];
       if (first.error) {
         // 选了不存在的列时 PostgREST 会直接报错；线上必须兜底回退到 select("*") 以避免整页无数据
-        const fallback = await supabase.from(table).select("*").limit(limit);
+        const fallback = await supabase.from(table).select("*").order("created_at", { ascending: false }).limit(limit);
         if (!fallback.error && fallback.data?.length) return fallback.data as unknown as Row[];
         return [];
       }
@@ -586,7 +619,7 @@ export async function loadEpicTopSellersFromSupabase(): Promise<{ games: EpicCha
   const batch = pickLatestBatch(raw);
   const games = sortByRank(batch).map(rowToEpicGame).filter((x): x is EpicChartGame => x != null);
   if (!games.length) return null;
-  const fd = str(batch[0]!, "fetch_date", "fetched_at", "updated_at", "created_at");
+  const fd = str(batch[0]!, "batch_id", "fetch_date", "fetched_at", "updated_at", "created_at");
   return { games, fetchDate: fd };
 }
 
@@ -596,7 +629,7 @@ export async function loadEpicMostPlayedFromSupabase(): Promise<{ games: EpicCha
   const batch = pickLatestBatch(raw);
   const games = sortByRank(batch).map(rowToEpicGame).filter((x): x is EpicChartGame => x != null);
   if (!games.length) return null;
-  const fd = str(batch[0]!, "fetch_date", "fetched_at", "updated_at", "created_at");
+  const fd = str(batch[0]!, "batch_id", "fetch_date", "fetched_at", "updated_at", "created_at");
   return { games, fetchDate: fd };
 }
 
@@ -634,7 +667,7 @@ export async function loadEpicFreeGamesFromSupabase(): Promise<{ games: EpicFree
     .filter((x): x is EpicFreeGame => x != null)
     .sort((a, b) => a.rank - b.rank);
   if (!games.length) return null;
-  const fd = str(batch[0]!, "fetch_date", "fetched_at", "updated_at", "created_at", "generated_at");
+  const fd = str(batch[0]!, "batch_id", "fetch_date", "fetched_at", "updated_at", "created_at", "generated_at");
   return { games, fetchDate: fd };
 }
 
@@ -663,7 +696,7 @@ export async function loadWeGameTableFromSupabase(table: "wegame_bestseller" | "
   const batch = pickLatestBatch(raw);
   const games = sortByRank(batch).map(rowToWg).filter((x): x is WgGame => x != null);
   if (!games.length) return null;
-  const generatedAt = str(batch[0]!, "generated_at", "fetched_at", "updated_at", "created_at");
+  const generatedAt = str(batch[0]!, "batch_id", "generated_at", "fetched_at", "updated_at", "created_at");
   return { games, generatedAt };
 }
 
@@ -773,7 +806,7 @@ export async function loadTapTapTableFromSupabase(table: "taptap_hot_download" |
   const batch = pickLatestBatch(raw);
   const games = sortByRank(batch).map(rowToTap).filter((x): x is TapGame => x != null);
   if (!games.length) return null;
-  const generatedAt = str(batch[0]!, "generated_at", "fetched_at", "updated_at", "created_at");
+  const generatedAt = str(batch[0]!, "batch_id", "generated_at", "fetched_at", "updated_at", "created_at");
   return { games, generatedAt };
 }
 

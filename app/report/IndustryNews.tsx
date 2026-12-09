@@ -62,19 +62,26 @@ function filterByTab(data: EntityTopic[], tabId: SubTabId): EntityTopic[] {
   }
 }
 
-/** 渲染 summary_body 中的 **粗体** 标记，压缩多余空行并转换换行为 <br> */
+/** 去掉所有 markdown 加粗符号 ** */
+function stripStars(text: string | null | undefined): string {
+  if (!text) return "";
+  return text.replace(/\*\*/g, "");
+}
+
+/* ===========================================
+   渲染 summary_body：压缩多余空行并转换换行为 <br>
+   （不再处理 ** 粗体，统一由 stripStars 预处理）
+   ============================================ */
 function renderBody(text: string) {
-  return text
+  const cleaned = stripStars(text);
+  return cleaned
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    // 压缩 2 个及以上连续换行为 1 个（彻底消灭空行）
+    // 压缩 2 个及以上连续换行为 1 个
     .replace(/\n{2,}/g, "\n")
-    // 粗体
-    .replace(/\*\*(.+?)\*\*/g, '<strong class="text-text-primary font-semibold">$1</strong>')
     // 换行转 <br>
     .replace(/\n/g, "<br>")
-    // 在第 2 个及之后的编号问题前加一段额外间距（<br> + margin-top 的空行块）
-    // 匹配 <br> 后面紧跟数字+点号（但排除第一个编号，即开头的）
+    // 在第 2 个及之后的编号问题前加一段额外间距
     .replace(/(<br>)((\d+)\.\s)/g, (_, brTag, numPrefix, num) => {
       return Number(num) > 1
         ? `${brTag}<span class="in-qa-gap"></span>${numPrefix}`
@@ -137,7 +144,7 @@ function GameCard({
         >
           {topic.heat_level === "high" ? "高热度" : "中热度"}
         </span>
-        <div className="in-card-name">{topic.entity_name}</div>
+        <div className="in-card-name">{stripStars(topic.entity_name)}</div>
       </div>
     </button>
   );
@@ -240,8 +247,8 @@ function GameDetail({
         {/* 右列：标题 + 关闭按钮 */}
         <div className="in-detail-header-right">
           <div className="flex-1 min-w-0">
-            <h3 className="in-detail-title">{topic.entity_name}</h3>
-            <p className="in-detail-subtitle">{topic.summary_title}</p>
+            <h3 className="in-detail-title">{stripStars(topic.entity_name)}</h3>
+            <p className="in-detail-subtitle">{stripStars(topic.summary_title)}</p>
           </div>
           <button className="in-detail-close" onClick={onClose} aria-label="关闭">
             ✕
@@ -268,7 +275,7 @@ function GameDetail({
                   className="in-source-chip"
                 >
                   <LinkIcon />
-                  <span>{a.title}</span>
+                  <span>{stripStars(a.title)}</span>
                   <span className="in-source-from">— {a.source}</span>
                 </a>
               ))}
@@ -315,7 +322,7 @@ function InfoCard({ topic }: { topic: EntityTopic }) {
         <span className="in-info-entity">{topic.display_category}</span>
       </div>
       {/* 区域 2: 摘要标题 */}
-      <h4 className="in-info-title">{topic.summary_title}</h4>
+      <h4 className="in-info-title">{stripStars(topic.summary_title)}</h4>
       {/* 区域 3: 内容 */}
       <div
         className="in-info-body"
@@ -333,7 +340,7 @@ function InfoCard({ topic }: { topic: EntityTopic }) {
               className="in-source-chip"
             >
               <LinkIcon />
-              <span className="truncate">{a.title}</span>
+              <span className="truncate">{stripStars(a.title)}</span>
               <span className="in-source-from">— {a.source}</span>
             </a>
           ))
@@ -367,7 +374,7 @@ function RandomCard({
   aiSummary?: string | null;
   isLoading?: boolean;
 }) {
-  const displayTitle = topic.articles[0]?.title || topic.summary_title;
+  const displayTitle = stripStars(topic.articles[0]?.title || topic.summary_title);
   const summary = aiSummary || topic.ai_summary;
 
   return (
@@ -402,7 +409,7 @@ function RandomCard({
               className="in-source-chip"
             >
               <LinkIcon />
-              <span className="truncate">{a.title}</span>
+              <span className="truncate">{stripStars(a.title)}</span>
               <span className="in-source-from">— {a.source}</span>
             </a>
           ))}

@@ -97,9 +97,9 @@
   --color-discount-soft: rgba(180, 167, 214, 0.15);
   --color-discount-border: rgba(180, 167, 214, 0.4);
 
-  --color-free: #539df5;
-  --color-free-soft: rgba(83, 157, 245, 0.15);
-  --color-free-border: rgba(83, 157, 245, 0.4);
+  --color-free: #1ed760;
+  --color-free-soft: rgba(30, 215, 96, 0.15);
+  --color-free-border: rgba(30, 215, 96, 0.4);
 
   --color-new: #ffa42b;
   --color-new-soft: rgba(255, 164, 43, 0.15);
@@ -128,7 +128,7 @@
   --color-4399-soft: rgba(30, 215, 96, 0.15);
 
   --color-news: #1ed760;
-  --color-news-soft: rgba(83, 157, 245, 0.15);
+  --color-news-soft: rgba(30, 215, 96, 0.15);
 
   /* ============================================
      字体 — Circular 风格（Inter 替代私有字体）
@@ -223,7 +223,7 @@
   --color-4399-soft: rgba(30, 215, 96, 0.15);
 
   --color-news: #1ed760;
-  --color-news-soft: rgba(83, 157, 245, 0.15);
+  --color-news-soft: rgba(30, 215, 96, 0.15);
 
   --font-sans: var(--font-dm-sans), "DM Sans", var(--font-cn-sans), "Noto Sans SC", system-ui, sans-serif;
   --font-serif: var(--font-dm-sans), "DM Sans", var(--font-cn-sans), "Noto Sans SC", system-ui, sans-serif;
